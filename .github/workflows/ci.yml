@@ -1,0 +1,33 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, isal: ON }
+          - { os: ubuntu-latest, isal: OFF }
+          - { os: macos-latest, isal: ON }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ISA-L
+        if: matrix.isal == 'ON'
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update && sudo apt-get install -y libisal-dev
+          else
+            brew install isa-l
+          fi
+      - name: Configure
+        run: |
+          EXTRA=""
+          if [ "$RUNNER_OS" = "macOS" ]; then EXTRA="-DISAL_ROOT=$(brew --prefix)"; fi
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DFASTX_PARSER_WITH_ISAL=${{ matrix.isal }} $EXTRA
+      - name: Build
+        run: cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
