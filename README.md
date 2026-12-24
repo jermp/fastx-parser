@@ -99,10 +99,6 @@ with two file lists; records then have `.first` and `.second`. One producer
 thread fully saturates one gzip stream, so `num_producers` beyond the number
 of files (pairs) is clamped.
 
-A small alias block at the end of the header also provides the FQFeeder
-spellings (`FastxParser`, `ReadSeq`, `getReadGroup()`, ...), so code written
-for FQFeeder compiles unchanged.
-
 ### Behavior notes
 
 - FASTQ records must be the standard four lines. A multi-line FASTQ record
@@ -117,5 +113,4 @@ for FQFeeder compiles unchanged.
 ### License
 
 MIT. The API design follows Rob Patro's FQFeeder (BSD-3); the
-implementation is new. The ISA-L reading loop follows the approach of
-[tuna](https://github.com/vicLeva/tuna)'s `GzReader`.
+implementation is new.
