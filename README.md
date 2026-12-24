@@ -15,9 +15,10 @@ decompressor:
 
 - **ISA-L.** Gzip input is decompressed with
   [ISA-L](https://github.com/intel/isa-l)'s `isal_inflate`, typically 2-3x
-  faster than zlib (zlib remains as a build-time fallback). Multi-member
-  files (bgzip, concatenated gzip) and plain uncompressed files are handled
-  transparently, whatever the file extension.
+  faster than zlib. ISA-L is bundled as a submodule in `external/` and built
+  automatically, so nothing needs to be installed. Multi-member files (bgzip,
+  concatenated gzip) and plain uncompressed files are handled transparently,
+  whatever the file extension.
 - **The producer never looks at records.** It only cuts the decompressed
   stream into chunks at record boundaries, by counting newlines with
   `memchr` (4 lines per FASTQ record; a line starting with `>` opens a FASTA
@@ -53,13 +54,18 @@ uncompressed files, where there is nothing to decompress).
 
 ### Build
 
-fastx-parser is a header-only C++17 library; the only build choice is the gzip back
-end. Install ISA-L (`libisal-dev` on Debian/Ubuntu, `isa-l` on conda-forge
-and Homebrew); if CMake does not find it (hint: `-DISAL_ROOT=<prefix>`), it
-falls back to zlib with a warning.
+fastx-parser is a header-only C++17 library. ISA-L ships with it
+(`external/isa-l`, a git submodule) and is compiled automatically by CMake as
+a static library, so there is **no library to install** — clone with
+`--recursive` (or run `git submodule update --init --recursive`). The one
+build tool required on x86 is [`nasm`](https://nasm.us), which assembles
+ISA-L's optimized routines; it needs no root to install (`conda install
+nasm`, or drop the prebuilt binary in `~/bin`). On aarch64 the normal
+toolchain suffices. If `nasm` is missing, CMake stops with an error — never
+a silent fallback; only an explicit `-DFASTX_PARSER_WITH_ISAL=OFF` selects
+zlib instead (2-3x slower on gzipped input).
 
-With CMake, either `add_subdirectory(fastx-parser)` (e.g. as a git submodule) or
-`FetchContent`, then
+With CMake, `add_subdirectory(fastx-parser)` (e.g. as a git submodule), then
 
 ```cmake
 target_link_libraries(your_target PRIVATE fastx_parser::fastx_parser)

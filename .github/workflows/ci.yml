@@ -14,19 +14,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install ISA-L
+        with:
+          submodules: recursive
+      - name: Install nasm (assembles the bundled ISA-L on x86)
         if: matrix.isal == 'ON'
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
-            sudo apt-get update && sudo apt-get install -y libisal-dev
+            sudo apt-get update && sudo apt-get install -y nasm
           else
-            brew install isa-l
+            brew install nasm
           fi
       - name: Configure
-        run: |
-          EXTRA=""
-          if [ "$RUNNER_OS" = "macOS" ]; then EXTRA="-DISAL_ROOT=$(brew --prefix)"; fi
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DFASTX_PARSER_WITH_ISAL=${{ matrix.isal }} $EXTRA
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DFASTX_PARSER_WITH_ISAL=${{ matrix.isal }}
       - name: Build
         run: cmake --build build -j
       - name: Cache real dataset
