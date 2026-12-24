@@ -3,14 +3,14 @@
 // fastx-parser - a small and fast FASTA/FASTQ chunk feeder, API-compatible with
 // FQFeeder (https://github.com/rob-p/FQFeeder).
 //
-//   fastx_parser::FastxParser<fastx_parser::ReadSeq> parser(files, num_consumers, num_parsers);
-//   parser.start();
+//   fastx_parser::parser<fastx_parser::read_seq> p(files, num_consumers, num_parsers);
+//   p.start();
 //   // in each consumer thread:
-//   auto rg = parser.getReadGroup();
-//   while (parser.refill(rg)) {
+//   auto rg = p.get_read_group();
+//   while (p.refill(rg)) {
 //       for (auto const& record : rg) { use(record.name, record.seq, record.qual); }
 //   }
-//   parser.stop();
+//   p.stop();
 //
 // Design: one producer thread per file (pair) decompresses with ISA-L's
 // isal_inflate (or zlib, if built with FASTX_PARSER_USE_ZLIB) and only finds
@@ -49,7 +49,7 @@
 
 namespace fastx_parser {
 
-struct ReadSeq {
+struct read_seq {
     std::string name;
     std::string comment;
     std::string seq;
@@ -62,15 +62,12 @@ struct ReadSeq {
     }
 };
 
-struct ReadPair {
-    ReadSeq first;
-    ReadSeq second;
+struct read_pair {
+    read_seq first;
+    read_seq second;
 };
 
-using ReadQual = ReadSeq;
-using ReadQualPair = ReadPair;
-
-struct ChunkFragOffset {
+struct chunk_offset {
     uint32_t file_idx{0};
     uint32_t frag_idx{0};
 };
@@ -406,7 +403,7 @@ inline size_t line_len(const char* p, const char* nl) {
     return n;
 }
 
-inline const char* parse_header(const char* p, const char* end, ReadSeq& r) {
+inline const char* parse_header(const char* p, const char* end, read_seq& r) {
     const char* nl = find_nl(p, end);
     const char* h = p + 1; /* skip '@' or '>' */
     size_t len = line_len(h, nl);
@@ -426,7 +423,7 @@ inline const char* parse_header(const char* p, const char* end, ReadSeq& r) {
                            ". Make sure the file is valid.");
 }
 
-inline const char* parse_one(const char* p, const char* end, ReadSeq& r, bool fastq) {
+inline const char* parse_one(const char* p, const char* end, read_seq& r, bool fastq) {
     if (fastq) {
         if (p == end || *p != '@') bad_record("malformed FASTQ record");
         p = parse_header(p, end, r);
@@ -457,19 +454,19 @@ inline const char* parse_one(const char* p, const char* end, ReadSeq& r, bool fa
 
 } // namespace detail
 
-template <typename T> struct ReadChunk {
+template <typename T> struct read_chunk {
     std::vector<char> buf, buf2; /* raw bytes (buf2: right end of a pair) */
     std::vector<T> records;      /* parsed records; storage is recycled */
     uint32_t nrec = 0;
     bool fastq = false, fastq2 = false;
-    ChunkFragOffset off;
+    chunk_offset off;
 };
 
 namespace detail {
 
 template <typename T> class chunk_queue {
 public:
-    void push(std::unique_ptr<ReadChunk<T>> c) {
+    void push(std::unique_ptr<read_chunk<T>> c) {
         {
             std::lock_guard<std::mutex> lock(m_);
             q_.push_back(std::move(c));
@@ -477,13 +474,13 @@ public:
         cv_.notify_one();
     }
     /* Wait for a chunk. */
-    std::unique_ptr<ReadChunk<T>> pop() {
+    std::unique_ptr<read_chunk<T>> pop() {
         std::unique_lock<std::mutex> lock(m_);
         cv_.wait(lock, [&] { return !q_.empty(); });
         return take();
     }
     /* Wait for a chunk or for all producers to be done; nullptr when done. */
-    std::unique_ptr<ReadChunk<T>> pop_or_done(uint32_t const& active) {
+    std::unique_ptr<read_chunk<T>> pop_or_done(uint32_t const& active) {
         std::unique_lock<std::mutex> lock(m_);
         cv_.wait(lock, [&] { return !q_.empty() || active == 0; });
         return q_.empty() ? nullptr : take();
@@ -498,17 +495,17 @@ public:
     }
 
 private:
-    std::unique_ptr<ReadChunk<T>> take() {
+    std::unique_ptr<read_chunk<T>> take() {
         auto c = std::move(q_.front());
         q_.pop_front();
         return c;
     }
-    std::deque<std::unique_ptr<ReadChunk<T>>> q_;
+    std::deque<std::unique_ptr<read_chunk<T>>> q_;
     std::mutex m_;
     std::condition_variable cv_;
 };
 
-inline void parse_records(std::vector<char> const& buf, uint32_t nrec, bool fastq, ReadSeq* out) {
+inline void parse_records(std::vector<char> const& buf, uint32_t nrec, bool fastq, read_seq* out) {
     const char* p = buf.data();
     const char* end = p + buf.size();
     for (uint32_t i = 0; i != nrec; ++i) p = parse_one(p, end, out[i], fastq);
@@ -516,53 +513,53 @@ inline void parse_records(std::vector<char> const& buf, uint32_t nrec, bool fast
 
 } // namespace detail
 
-template <typename T> class ReadGroup {
+template <typename T> class read_group {
 public:
-    ReadGroup() = default;
+    read_group() = default;
     typename std::vector<T>::iterator begin() { return chunk_->records.begin(); }
     typename std::vector<T>::iterator end() { return chunk_->records.begin() + chunk_->nrec; }
     size_t size() const { return chunk_ ? chunk_->nrec : 0; }
     T& operator[](size_t i) { return chunk_->records[i]; }
     bool empty() const { return chunk_ == nullptr; }
-    ChunkFragOffset chunk_frag_offset() const { return chunk_->off; }
+    chunk_offset chunk_frag_offset() const { return chunk_->off; }
 
 private:
-    template <typename U> friend class FastxParser;
-    std::unique_ptr<ReadChunk<T>> chunk_;
+    template <typename U> friend class parser;
+    std::unique_ptr<read_chunk<T>> chunk_;
 };
 
-template <typename T> class FastxParser {
-    static constexpr bool paired = std::is_same<T, ReadPair>::value;
-    /* Long reads: cut a chunk early rather than hold chunkSize of them. */
+template <typename T> class parser {
+    static constexpr bool paired = std::is_same<T, read_pair>::value;
+    /* Long reads: cut a chunk early rather than hold chunk_size of them. */
     static constexpr size_t soft_cap_bytes = size_t(1) << 22;
 
 public:
-    FastxParser(std::vector<std::string> files, uint32_t numConsumers, uint32_t numParsers = 1,
-                uint32_t chunkSize = 1000)
-        : FastxParser(std::move(files), {}, numConsumers, numParsers, chunkSize) {}
+    parser(std::vector<std::string> files, uint32_t num_consumers, uint32_t num_parsers = 1,
+                uint32_t chunk_size = 1000)
+        : parser(std::move(files), {}, num_consumers, num_parsers, chunk_size) {}
 
-    FastxParser(std::vector<std::string> files, std::vector<std::string> files2,
-                uint32_t numConsumers, uint32_t numParsers = 1, uint32_t chunkSize = 1000)
+    parser(std::vector<std::string> files, std::vector<std::string> files2,
+                uint32_t num_consumers, uint32_t num_parsers = 1, uint32_t chunk_size = 1000)
         : files_(std::move(files)), files2_(std::move(files2)),
-          num_parsers_(std::min<uint32_t>(std::max<uint32_t>(numParsers, 1),
+          num_parsers_(std::min<uint32_t>(std::max<uint32_t>(num_parsers, 1),
                                           std::max<size_t>(files_.size(), 1))),
-          chunk_records_(std::max<uint32_t>(chunkSize, 1)) {
-        uint32_t num_chunks = 4 * std::max<uint32_t>(numConsumers, 1);
+          chunk_records_(std::max<uint32_t>(chunk_size, 1)) {
+        uint32_t num_chunks = 4 * std::max<uint32_t>(num_consumers, 1);
         for (uint32_t i = 0; i != num_chunks; ++i) {
-            free_q_.push(std::unique_ptr<ReadChunk<T>>(new ReadChunk<T>()));
+            free_q_.push(std::unique_ptr<read_chunk<T>>(new read_chunk<T>()));
         }
     }
 
-    ~FastxParser() {
+    ~parser() {
         if (active_) {
-            std::fprintf(stderr, "FastxParser destroyed while still active: "
+            std::fprintf(stderr, "parser destroyed while still active: "
                                  "call stop() before it leaves scope!\n");
             stop();
         }
     }
 
-    FastxParser(FastxParser const&) = delete;
-    FastxParser& operator=(FastxParser const&) = delete;
+    parser(parser const&) = delete;
+    parser& operator=(parser const&) = delete;
 
     bool start() {
         if (active_) return false;
@@ -603,19 +600,23 @@ public:
         return true;
     }
 
-    ReadGroup<T> getReadGroup() { return {}; }
+    read_group<T> get_read_group() { return {}; }
 
-    bool refill(ReadGroup<T>& rg) {
-        finishedWithGroup(rg);
+    bool refill(read_group<T>& rg) {
+        finished_with_group(rg);
         rg.chunk_ = full_q_.pop_or_done(num_parsing_);
         if (!rg.chunk_) return false;
         parse_chunk(*rg.chunk_);
         return true;
     }
 
-    void finishedWithGroup(ReadGroup<T>& rg) {
+    void finished_with_group(read_group<T>& rg) {
         if (!rg.empty()) free_q_.push(std::move(rg.chunk_));
     }
+
+    /* FQFeeder-compatible spellings. */
+    read_group<T> getReadGroup() { return get_read_group(); }
+    void finishedWithGroup(read_group<T>& rg) { finished_with_group(rg); }
 
 private:
     void produce() {
@@ -656,16 +657,16 @@ private:
         }
     }
 
-    void parse_chunk(ReadChunk<T>& c) {
+    void parse_chunk(read_chunk<T>& c) {
         if (c.records.size() < c.nrec) c.records.resize(c.nrec);
         parse_chunk_impl(c);
     }
 
-    void parse_chunk_impl(ReadChunk<ReadSeq>& c) {
+    void parse_chunk_impl(read_chunk<read_seq>& c) {
         detail::parse_records(c.buf, c.nrec, c.fastq, c.records.data());
     }
 
-    void parse_chunk_impl(ReadChunk<ReadPair>& c) {
+    void parse_chunk_impl(read_chunk<read_pair>& c) {
         const char* p = c.buf.data();
         const char* end = p + c.buf.size();
         const char* p2 = c.buf2.data();
@@ -686,5 +687,17 @@ private:
     detail::chunk_queue<T> free_q_, full_q_;
     bool active_ = false;
 };
+
+/* FQFeeder-compatible aliases: with these, code written for FQFeeder
+   (https://github.com/rob-p/FQFeeder) compiles unchanged. Delete this block
+   (and the two camelCase methods of `parser`) if you do not need that. */
+using ReadSeq = read_seq;
+using ReadPair = read_pair;
+using ReadQual = read_seq;
+using ReadQualPair = read_pair;
+using ChunkFragOffset = chunk_offset;
+template <typename T> using ReadChunk = read_chunk<T>;
+template <typename T> using ReadGroup = read_group<T>;
+template <typename T> using FastxParser = parser<T>;
 
 } // namespace fastx_parser

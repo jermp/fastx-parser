@@ -37,7 +37,7 @@ if(NOT FASTX_PARSER_HAVE_ISAL)
 endif()
 
 if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
-    add_executable(bench src/bench.cpp)
+    add_executable(bench test/bench.cpp)
     target_link_libraries(bench PRIVATE fastx_parser)
     target_compile_options(bench PRIVATE -O3 -Wall -Wextra)
 

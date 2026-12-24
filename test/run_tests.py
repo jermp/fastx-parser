@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
 """Run the bench binary over generated inputs and compare its stats line with
-the one test/gen.py predicts. Usage: run_tests.py path/to/bench
+the one test/gen.py predicts; see test/README.md.
+
+Usage: run_tests.py path/to/bench [real.fastq.gz]
+
+With a second argument (a real FASTQ, e.g. SRR801268_1.1M.fastq.gz, see
+test/README.md), also checks the parser on it: identical stats whatever the
+number of consumer threads and the chunk size, and consistent paired-end
+stats when the file is paired with a copy of itself.
 """
-import subprocess, sys, tempfile, os
+import shutil, subprocess, sys, tempfile, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GEN = os.path.join(HERE, "gen.py")
@@ -93,8 +100,35 @@ def main():
         failures += not ok
         print(f"[{'ok' if ok else 'FAIL'}] truncated gzip rejected")
 
+        if len(sys.argv) > 2:
+            failures += real_file_tests(sys.argv[2], tmp)
+
     print("all tests passed" if failures == 0 else f"{failures} test(s) FAILED")
     return 1 if failures else 0
+
+
+def real_file_tests(real, tmp):
+    failures = 0
+    ref = run([BENCH, "-t", "1", real])
+    for extra in (["-t", "4"], ["-t", "4", "-c", "37"], ["-t", "2", "-c", "100000"]):
+        got = run([BENCH] + extra + [real])
+        ok = got == ref
+        failures += not ok
+        print(f"[{'ok' if ok else 'FAIL'}] real file, {' '.join(extra)}")
+        if not ok:
+            print(f"  expected: {ref}\n  got:      {got}")
+
+    # paired with a copy of itself: same records, doubled byte counts
+    copy = os.path.join(tmp, "copy_" + os.path.basename(real))
+    shutil.copy(real, copy)
+    s, p = (dict(f.split("=") for f in line.split())
+            for line in (ref, run([BENCH, "-t", "4", "-2", copy, real])))
+    ok = (p["records"] == s["records"]
+          and int(p["seq_bytes"]) == 2 * int(s["seq_bytes"])
+          and int(p["qual_bytes"]) == 2 * int(s["qual_bytes"]))
+    failures += not ok
+    print(f"[{'ok' if ok else 'FAIL'}] real file, paired with itself")
+    return failures
 
 
 if __name__ == "__main__":

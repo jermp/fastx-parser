@@ -1,7 +1,8 @@
 /* Parse FASTA/FASTQ files and print record counts, byte counts and an
  * order-independent checksum, with timing. Used both as a benchmark and as a
- * correctness check: the same source compiles against FQFeeder, and
- * test/gen.py computes the same checksum in pure Python.
+ * correctness check: the same source compiles against FQFeeder (which is why
+ * it uses the FQFeeder spellings of the API, aliased by fastx_parser.hpp),
+ * and test/gen.py computes the same checksum in pure Python.
  *
  *   bench [-t consumers] [-p parsers] [-c chunk_size] [-2 right.fq ...] file [file ...]
  */

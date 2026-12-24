@@ -29,5 +29,20 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DFASTX_PARSER_WITH_ISAL=${{ matrix.isal }} $EXTRA
       - name: Build
         run: cmake --build build -j
+      - name: Cache real dataset
+        id: dataset
+        uses: actions/cache@v4
+        with:
+          path: SRR801268_1.1M.fastq.gz
+          key: SRR801268_1.1M.fastq.gz-d0cc5a7434c53b477f5fceb5ffa7378d
+      - name: Download real dataset (SRR801268, first 1M reads)
+        if: steps.dataset.outputs.cache-hit != 'true'
+        run: curl -sSL -o SRR801268_1.1M.fastq.gz https://zenodo.org/records/25414978/files/SRR801268_1.1M.fastq.gz
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          python3 -c "import hashlib,sys; sys.exit(hashlib.md5(open('SRR801268_1.1M.fastq.gz','rb').read()).hexdigest() != 'd0cc5a7434c53b477f5fceb5ffa7378d')"
+          python3 test/run_tests.py build/bench SRR801268_1.1M.fastq.gz
+      - name: Benchmark (10M real reads)
+        run: |
+          for i in $(seq 10); do cat SRR801268_1.1M.fastq.gz; done > SRR801268_10x.fastq.gz
+          ./build/bench -t 4 SRR801268_10x.fastq.gz
