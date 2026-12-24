@@ -109,8 +109,3 @@ of files (pairs) is clamped.
 - Invalid input (truncated gzip, malformed records, `seq`/`qual` length
   mismatch) raises `std::range_error`, either from `stop()` (producer-side
   errors, as in FQFeeder) or from `refill()` (record-level errors).
-
-### License
-
-MIT. The API design follows Rob Patro's FQFeeder (BSD-3); the
-implementation is new.
